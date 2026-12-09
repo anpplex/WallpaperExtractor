@@ -10,10 +10,10 @@ struct WorkshopManagerView: View {
     @State private var sortMode: SortMode = .downloadNewest
 
     enum SortMode: String, CaseIterable, Identifiable {
-        case downloadNewest = "Download Date (Newest)"
-        case downloadOldest = "Download Date (Oldest)"
-        case titleAZ = "Title A–Z"
-        case titleZA = "Title Z–A"
+        case downloadNewest = "下载日期（新→旧）"
+        case downloadOldest = "下载日期（旧→新）"
+        case titleAZ = "标题 A–Z"
+        case titleZA = "标题 Z–A"
         var id: String { rawValue }
     }
 
@@ -23,30 +23,30 @@ struct WorkshopManagerView: View {
                 Image(systemName: "rectangle.grid.2x2.fill")
                     .font(.system(size: 28))
                     .foregroundColor(.accentColor)
-                Text("Workshop Items")
+                Text("创意工坊项目")
                     .font(.title2).bold()
                 Spacer()
-                Button("Close") { dismiss() }
+                Button("关闭") { dismiss() }
             }
 
             HStack(spacing: 12) {
-                TextField("Search title or tag", text: $search)
+                TextField("搜索标题或标签", text: $search)
                     .textFieldStyle(.roundedBorder)
-                Picker("Sort", selection: $sortMode) {
+                Picker("排序", selection: $sortMode) {
                     ForEach(SortMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
                 }
                 .pickerStyle(.menu)
-                Button("Refresh") { loadItems() }
+                Button("刷新") { loadItems() }
             }
 
             if items.isEmpty {
                 VStack(spacing: 8) {
-                    Text("No workshop items found")
+                    Text("未找到创意工坊项目")
                         .foregroundColor(.secondary)
                     Text(
-                        "Expected in: ~/Library/Application Support/Steam/steamapps/workshop/content/431960"
+                        "期望路径：~/Library/Application Support/Steam/steamapps/workshop/content/431960"
                     )
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -56,7 +56,11 @@ struct WorkshopManagerView: View {
                 ScrollView {
                     let filtered = applyFiltersAndSorting()
                     LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 240), spacing: 16)], spacing: 16
+                        columns: [
+                            GridItem(.adaptive(minimum: 230, maximum: 280), spacing: 16)
+                        ],
+                        alignment: .leading,
+                        spacing: 16
                     ) {
                         ForEach(filtered) { item in
                             WorkshopItemCard(item: item, steamManager: steamManager)
@@ -122,103 +126,90 @@ private struct WorkshopItemCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if item.isAnimatedPreview, let url = item.previewURL {
-                AnimatedImageView(url: url)
-                    .frame(height: 140)
-                    .clipped()
-                    .cornerRadius(8)
-                    .allowsHitTesting(false)
-            } else if let img = item.previewImage {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(height: 140)
-                    .clipped()
-                    .cornerRadius(8)
-                    .allowsHitTesting(false)
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.secondary.opacity(0.1))
-                        .frame(height: 140)
-                    Image(systemName: "photo")
-                        .font(.system(size: 40))
-                        .foregroundColor(.secondary)
-                }
+            // Fixed-size preview so wide Workshop images cannot spill into neighbor cards.
+            preview
+                .frame(maxWidth: .infinity)
+                .frame(height: 140)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .contentShape(RoundedRectangle(cornerRadius: 8))
                 .allowsHitTesting(false)
-            }
 
+            // Reserve 2 lines so cards in a row share a stable title height.
             Text(item.metadata.title ?? item.folderURL.lastPathComponent)
                 .font(.headline)
                 .lineLimit(2)
                 .truncationMode(.tail)
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
 
-            if let tags = item.metadata.tags, !tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tags, id: \.self) { tag in
-                            Text(tag)
-                                .font(.caption)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.15))
-                                .cornerRadius(6)
-                        }
-                    }
-                }
-                .frame(height: 24)
-                .allowsHitTesting(false)
-            }
-
-            HStack {
-                if let firstPKG = item.pkgFiles.first {
-                    Button(opening ? "Opening…" : "Open") {
-                        print("[WorkshopManager] Button clicked! opening=\(opening)")
-                        guard !opening else {
-                            print("[WorkshopManager] Already opening, ignoring click")
-                            return
-                        }
-                        opening = true
-                        print("[WorkshopManager] Set opening=true, PKG path: \(firstPKG.path)")
-                        print(
-                            "[WorkshopManager] PKG exists: \(FileManager.default.fileExists(atPath: firstPKG.path))"
-                        )
-                        Task {
-                            print("[WorkshopManager] Task started")
-                            do {
-                                print("[WorkshopManager] Calling extractPackage...")
-                                try await extractor.extractPackage(from: firstPKG)
-                                print("[WorkshopManager] Successfully extracted package")
-                                await MainActor.run {
-                                    print("[WorkshopManager] Dismissing view")
-                                    dismiss()
-                                }
-                            } catch {
-                                print(
-                                    "[WorkshopManager] Extraction failed: \(error.localizedDescription)"
-                                )
-                                await MainActor.run {
-                                    opening = false
-                                    errorMessage = error.localizedDescription
-                                    showingError = true
-                                }
+            // Always reserve tag-row height (even when empty) for even grid rows.
+            Group {
+                if let tags = item.metadata.tags, !tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(tags, id: \.self) { tag in
+                                Text(tag)
+                                    .font(.caption)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.15))
+                                    .cornerRadius(6)
                             }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(opening)
-                    .alert("Extraction Failed", isPresented: $showingError) {
-                        Button("OK", role: .cancel) {}
-                    } message: {
-                        Text(errorMessage ?? "Unknown error")
-                    }
+                    .allowsHitTesting(false)
                 } else {
-                    Text("No .pkg found")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    Color.clear
                 }
-                Spacer()
-                Button("Reveal") {
+            }
+            .frame(height: 24)
+
+            HStack {
+                Button(opening ? "打开中…" : "打开") {
+                    guard !opening else { return }
+                    opening = true
+                    let targetURL = item.pkgFiles.first ?? item.folderURL
+                    Task {
+                        do {
+                            if let firstPKG = item.pkgFiles.first {
+                                try await extractor.extractPackage(from: firstPKG)
+                            } else {
+                                try await extractor.loadDirectory(from: item.folderURL)
+                            }
+                            await MainActor.run {
+                                dismiss()
+                            }
+                        } catch {
+                            print(
+                                "[WorkshopManager] Open failed (\(targetURL.path)): \(error.localizedDescription)"
+                            )
+                            await MainActor.run {
+                                opening = false
+                                errorMessage = error.localizedDescription
+                                showingError = true
+                            }
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(opening)
+                .alert("提取失败", isPresented: $showingError) {
+                    Button("好", role: .cancel) {}
+                } message: {
+                    Text(errorMessage ?? "未知错误")
+                }
+
+                if item.pkgFiles.isEmpty, let wpType = item.metadata.type, !wpType.isEmpty {
+                    Text(wpType.uppercased())
+                        .font(.caption2)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.15))
+                        .cornerRadius(4)
+                }
+                Spacer(minLength: 4)
+                Button("在访达中显示") {
                     print("[WorkshopManager] Reveal button clicked for: \(item.folderURL.path)")
                     NSWorkspace.shared.activateFileViewerSelecting([item.folderURL])
                 }
@@ -230,14 +221,13 @@ private struct WorkshopItemCard: View {
                 } label: {
                     Image(systemName: "trash")
                 }
-                .help("Delete this workshop item (moves to Trash if possible)")
-                .alert("Delete Workshop Item?", isPresented: $confirmingDelete) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Delete", role: .destructive) {
+                .help("删除此创意工坊项目（尽可能移到废纸篓）")
+                .alert("删除创意工坊项目？", isPresented: $confirmingDelete) {
+                    Button("取消", role: .cancel) {}
+                    Button("删除", role: .destructive) {
                         do {
                             print("[WorkshopManager] Deleting item: \(item.folderURL.path)")
                             try steamManager.deleteWorkshopItem(at: item.folderURL)
-                            // Trigger a refresh by posting a notification or rely on parent refresh
                             NotificationCenter.default.post(
                                 name: .workshopItemsChanged, object: nil)
                             print("[WorkshopManager] Successfully deleted item")
@@ -248,15 +238,42 @@ private struct WorkshopItemCard: View {
                     }
                 } message: {
                     Text(
-                        "This will remove the folder \(item.folderURL.lastPathComponent) and its contents."
+                        "这将删除文件夹 \(item.folderURL.lastPathComponent) 及其内容。"
                     )
                 }
             }
-            .contentShape(Rectangle())
-            .zIndex(1)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.2)))
+        .frame(maxWidth: .infinity, minHeight: 250, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.secondary.opacity(0.2))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if item.isAnimatedPreview, let url = item.previewURL {
+            AnimatedImageView(url: url)
+        } else if let img = item.previewImage {
+            Image(nsImage: img)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        } else {
+            ZStack {
+                Color.secondary.opacity(0.1)
+                Image(systemName: "photo")
+                    .font(.system(size: 40))
+                    .foregroundColor(.secondary)
+            }
+        }
     }
 }
 
@@ -268,16 +285,40 @@ extension Notification.Name {
 private struct AnimatedImageView: NSViewRepresentable {
     let url: URL
 
-    func makeNSView(context: Context) -> NSImageView {
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.masksToBounds = true
+
         let imageView = NSImageView()
         imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.imageAlignment = .alignCenter
         imageView.animates = true
-        return imageView
+        imageView.wantsLayer = true
+        imageView.layer?.masksToBounds = true
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(imageView)
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: container.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        context.coordinator.imageView = imageView
+        return container
     }
 
-    func updateNSView(_ nsView: NSImageView, context: Context) {
-        if let image = NSImage(contentsOf: url) {
-            nsView.image = image
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let imageView = context.coordinator.imageView else { return }
+        if imageView.tag != url.hashValue {
+            imageView.tag = url.hashValue
+            imageView.image = NSImage(contentsOf: url)
         }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var imageView: NSImageView?
     }
 }

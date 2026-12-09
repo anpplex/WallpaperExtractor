@@ -5,6 +5,7 @@ struct ProjectMetadata: Decodable {
     let preview: String?
     let tags: [String]?
     let title: String?
+    let type: String?
 }
 
 struct WorkshopItem: Identifiable {

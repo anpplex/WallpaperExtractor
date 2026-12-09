@@ -8,6 +8,7 @@ class PackageExtractor: ObservableObject {
     enum PreviewContent {
         case image(NSImage)
         case video(URL)
+        case text(String)
         case unsupported
     }
 
@@ -21,10 +22,16 @@ class PackageExtractor: ObservableObject {
     @Published var fileTree: [FileNode] = []
     private var lastSourceURL: URL?
     private var lastPackageData: Data?
+    private var loadedDirectoryURL: URL?
+    private var directoryFilesByPath: [String: URL] = [:]
     private var lastEntries: [PackageEntry] = []
     private var entriesByPath: [String: PackageEntry] = [:]
     // Expose export availability and basic counts to the UI
-    var canExport: Bool { lastPackageData != nil && !lastEntries.isEmpty }
+    var canExport: Bool {
+        (lastPackageData != nil || loadedDirectoryURL != nil) && !lastEntries.isEmpty
+    }
+    var isDirectoryMode: Bool { loadedDirectoryURL != nil }
+    var loadedRootURL: URL? { loadedDirectoryURL ?? lastSourceURL }
     var entriesCount: Int { lastEntries.count }
 
     // Remove stale temporary raw exported files created for drag-and-drop.
@@ -63,21 +70,30 @@ class PackageExtractor: ObservableObject {
     }
 
     func extractPackage(from url: URL) async throws {
-        isExtracting = true
-        extractionProgress = 0
-        extractionMessage = "Reading package entries…"
-        defer {
-            isExtracting = false
-            extractionMessage = extractionProgress >= 1 ? "Finished" : extractionMessage
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            try await loadDirectory(from: url)
+            return
         }
 
-        guard url.startAccessingSecurityScopedResource() else {
-            throw ExtractionError.accessDenied
+        isExtracting = true
+        extractionProgress = 0
+        extractionMessage = "正在读取资源包条目…"
+        defer {
+            isExtracting = false
+            extractionMessage = extractionProgress >= 1 ? "完成" : extractionMessage
         }
-        defer { url.stopAccessingSecurityScopedResource() }
+
+        var startedAccess = false
+        if url.startAccessingSecurityScopedResource() {
+            startedAccess = true
+        }
+        defer { if startedAccess { url.stopAccessingSecurityScopedResource() } }
 
         let data = try Data(contentsOf: url)
         let reader = PackageReader(data: data)
+        self.loadedDirectoryURL = nil
+        self.directoryFilesByPath.removeAll()
         self.lastSourceURL = url
         self.lastPackageData = data
 
@@ -119,7 +135,7 @@ class PackageExtractor: ObservableObject {
             if processed % 10 == 0 || processed == total {  // reduce UI churn
                 let percent = Double(processed) / Double(total)
                 extractionProgress = percent
-                extractionMessage = "Processing \(processed)/\(total) files…"
+                extractionMessage = "正在处理 \(processed)/\(total) 个文件…"
             }
         }
 
@@ -128,9 +144,74 @@ class PackageExtractor: ObservableObject {
         // Leave extractedImages empty and let the UI present Export options.
     }
 
+    /// Loads a raw Steam Workshop project folder (e.g. `type: "web"` HTML5/WebM or `type: "video"` items
+    /// that contain `project.json`, `index.html`, `.mp4`, `.webm`, `.webp`, etc. without a `.pkg` archive).
+    func loadDirectory(from directoryURL: URL) async throws {
+        isExtracting = true
+        extractionProgress = 0
+        extractionMessage = "正在扫描创意工坊目录…"
+        defer {
+            isExtracting = false
+            extractionMessage = extractionProgress >= 1 ? "完成" : extractionMessage
+        }
+
+        var startedAccess = false
+        if directoryURL.startAccessingSecurityScopedResource() {
+            startedAccess = true
+        }
+        defer { if startedAccess { directoryURL.stopAccessingSecurityScopedResource() } }
+
+        let rootStd = directoryURL.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = rootStd.path.hasSuffix("/") ? rootStd.path : (rootStd.path + "/")
+        let fm = FileManager.default
+
+        var entries: [PackageEntry] = []
+        var fileMap: [String: URL] = [:]
+
+        if let enumerator = fm.enumerator(
+            at: rootStd,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let fileURL as URL in enumerator {
+                let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard values?.isRegularFile == true else { continue }
+                let fullPath = fileURL.resolvingSymlinksInPath().standardizedFileURL.path
+                guard fullPath.hasPrefix(rootPrefix) else { continue }
+                let relPath = String(fullPath.dropFirst(rootPrefix.count))
+                guard !relPath.isEmpty else { continue }
+                let size = values?.fileSize ?? 0
+                entries.append(PackageEntry(name: relPath, offset: 0, size: size))
+                fileMap[relPath] = fileURL
+            }
+        }
+
+        guard !entries.isEmpty else {
+            throw ExtractionError.emptyDirectory
+        }
+
+        entries.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        await MainActor.run {
+            self.lastPackageData = nil
+            self.lastSourceURL = rootStd
+            self.loadedDirectoryURL = rootStd
+            self.directoryFilesByPath = fileMap
+            self.extractedImages.removeAll()
+            self.lastEntries = entries
+            self.entriesByPath = Dictionary(uniqueKeysWithValues: entries.map { ($0.name, $0) })
+            self.fileTree = self.buildFileTree(from: entries)
+            self.hasLoadedPackage = true
+            self.extractionProgress = 1.0
+        }
+    }
+
     // MARK: - Data access & previews
 
     func dataFor(path: String) throws -> Data {
+        if let fileURL = directoryFilesByPath[path] {
+            return try Data(contentsOf: fileURL)
+        }
         guard let data = lastPackageData else { throw ExtractionError.invalidFormat }
         let reader = PackageReader(data: data)
         // Note: readEntries establishes dataStart; reuse cached lastEntries for speed
@@ -143,13 +224,35 @@ class PackageExtractor: ObservableObject {
         switch previewContent(for: path) {
         case .image(let image):
             return image
-        case .video, .unsupported:
+        case .video, .text, .unsupported:
             return nil
         }
     }
 
     func previewContent(for path: String) -> PreviewContent {
         let lower = path.lowercased()
+        if let fileURL = directoryFilesByPath[path] {
+            if Self.isVideoPath(lower) {
+                return .video(fileURL)
+            }
+            if Self.isImagePath(lower) || lower.hasSuffix(".svg") {
+                if let img = NSImage(contentsOf: fileURL) {
+                    return .image(img)
+                }
+                if let bytes = try? Data(contentsOf: fileURL), let img = decodeAnyImage(from: bytes) {
+                    return .image(img)
+                }
+            }
+            if Self.isTextPath(lower) {
+                if let handle = try? FileHandle(forReadingFrom: fileURL) {
+                    defer { try? handle.close() }
+                    let sample = (try? handle.read(upToCount: 131_072)) ?? Data()
+                    if let text = String(data: sample, encoding: .utf8) {
+                        return .text(text)
+                    }
+                }
+            }
+        }
         do {
             let bytes = try dataFor(path: path)
             if lower.hasSuffix(".tex") {
@@ -172,6 +275,9 @@ class PackageExtractor: ObservableObject {
             }
             if let image = decodeAnyImage(from: bytes) {
                 return .image(image)
+            }
+            if Self.isTextPath(lower), let text = String(data: bytes.prefix(131_072), encoding: .utf8) {
+                return .text(text)
             }
             return .unsupported
         } catch {
@@ -242,12 +348,14 @@ class PackageExtractor: ObservableObject {
             startedAccess = true
         }
         defer { if startedAccess { destinationFolder.stopAccessingSecurityScopedResource() } }
-        guard let data = lastPackageData else { throw ExtractionError.invalidFormat }
-        let reader = PackageReader(data: data)
-        let entries = (try? reader.readEntries()) ?? self.lastEntries
+        guard lastPackageData != nil || loadedDirectoryURL != nil else {
+            throw ExtractionError.invalidFormat
+        }
+        let reader: PackageReader? = lastPackageData.map { PackageReader(data: $0) }
+        let entries = (reader.flatMap { try? $0.readEntries() }) ?? self.lastEntries
 
         extractionProgress = 0
-        extractionMessage = "Exporting…"
+        extractionMessage = "正在导出…"
         let total = max(1, entries.count)
         var processed = 0
 
@@ -265,7 +373,6 @@ class PackageExtractor: ObservableObject {
 
         for entry in entries {
             let lower = entry.name.lowercased()
-            let bytes = try reader.extractEntry(entry)
             // If this entry is effectively a directory marker (prefix of other files), skip writing as a file
             if directoryPaths.contains(entry.name) {
                 if !options.flattenFolders {
@@ -277,6 +384,14 @@ class PackageExtractor: ObservableObject {
             }
 
             if lower.hasSuffix(".tex") {
+                let bytes: Data
+                if let srcURL = directoryFilesByPath[entry.name] {
+                    bytes = try Data(contentsOf: srcURL)
+                } else if let reader = reader {
+                    bytes = try reader.extractEntry(entry)
+                } else {
+                    throw ExtractionError.invalidFormat
+                }
                 // Detect embedded MP4 inside TEX (look for 'ftyp')
                 var mp4Offset: Int?
                 if bytes.count >= 8 {  // minimal length for search
@@ -504,22 +619,22 @@ class PackageExtractor: ObservableObject {
                 if (isImage && options.includeImages) || (isVideo && options.includeVideos)
                     || (!isImage && !isVideo && options.includeOther)
                 {
+                    let outURL: URL
                     if isImage, options.trinityPreferred,
                         let rel = preferredImageRelativePath(
                             for: entry.name,
                             outputFileName: ((entry.name as NSString).lastPathComponent))
                     {
-                        let outURL = uniqueOutputURL(
+                        outURL = uniqueOutputURL(
                             baseName: rel, destinationFolder: destinationFolder, flatten: false)
                         try FileManager.default.createDirectory(
                             at: outURL.deletingLastPathComponent(),
                             withIntermediateDirectories: true)
-                        try bytes.write(to: outURL)
                     } else {
                         let rawName =
                             options.flattenFolders
                             ? ((entry.name as NSString).lastPathComponent) : entry.name
-                        let outURL = uniqueOutputURL(
+                        outURL = uniqueOutputURL(
                             baseName: rawName, destinationFolder: destinationFolder,
                             flatten: options.flattenFolders)
                         if !options.flattenFolders {
@@ -527,6 +642,15 @@ class PackageExtractor: ObservableObject {
                                 at: outURL.deletingLastPathComponent(),
                                 withIntermediateDirectories: true)
                         }
+                    }
+
+                    if let srcFileURL = directoryFilesByPath[entry.name] {
+                        if FileManager.default.fileExists(atPath: outURL.path) {
+                            try? FileManager.default.removeItem(at: outURL)
+                        }
+                        try FileManager.default.copyItem(at: srcFileURL, to: outURL)
+                    } else if let reader = reader {
+                        let bytes = try reader.extractEntry(entry)
                         try bytes.write(to: outURL)
                     }
                 }
@@ -534,12 +658,12 @@ class PackageExtractor: ObservableObject {
             processed += 1
             if processed % 25 == 0 || processed == total {  // less frequent updates for export
                 extractionProgress = Double(processed) / Double(total)
-                extractionMessage = "Exported \(processed)/\(total)…"
+                extractionMessage = "已导出 \(processed)/\(total)…"
             }
         }
 
-        // Include external media files located alongside the .pkg (non-recursive)
-        if let pkgURL = lastSourceURL {
+        // Include external media files located alongside the .pkg (non-recursive; skip when already in directory mode)
+        if loadedDirectoryURL == nil, let pkgURL = lastSourceURL {
             let parentDir = pkgURL.deletingLastPathComponent()
             var parentAccess = false
             if parentDir.startAccessingSecurityScopedResource() { parentAccess = true }
@@ -576,7 +700,7 @@ class PackageExtractor: ObservableObject {
             }
         }
         extractionProgress = 1.0
-        extractionMessage = "Export complete"
+        extractionMessage = "导出完成"
     }
 
     // Try to decode arbitrary image bytes using NSImage or ImageIO (CGImageSource)
@@ -603,6 +727,43 @@ class PackageExtractor: ObservableObject {
         return lowercasedPath.hasSuffix(".mp4") || lowercasedPath.hasSuffix(".mov")
             || lowercasedPath.hasSuffix(".m4v") || lowercasedPath.hasSuffix(".avi")
             || lowercasedPath.hasSuffix(".webm")
+    }
+
+    private static func isTextPath(_ lowercasedPath: String) -> Bool {
+        return lowercasedPath.hasSuffix(".json") || lowercasedPath.hasSuffix(".html")
+            || lowercasedPath.hasSuffix(".htm") || lowercasedPath.hasSuffix(".css")
+            || lowercasedPath.hasSuffix(".js") || lowercasedPath.hasSuffix(".mjs")
+            || lowercasedPath.hasSuffix(".txt") || lowercasedPath.hasSuffix(".md")
+            || lowercasedPath.hasSuffix(".xml") || lowercasedPath.hasSuffix(".frag")
+            || lowercasedPath.hasSuffix(".vert")
+    }
+
+    /// Exports the entire Workshop project folder (either loaded directory or parent folder of loaded .pkg)
+    /// as a standard `.zip` archive ready for direct import into mobile / car Wallpaper Engine.
+    func exportProjectZip(to zipDestinationURL: URL) throws {
+        let sourceFolder: URL
+        if let dir = loadedDirectoryURL {
+            sourceFolder = dir
+        } else if let pkgURL = lastSourceURL {
+            let parent = pkgURL.deletingLastPathComponent()
+            let projectJson = parent.appendingPathComponent("project.json")
+            sourceFolder = FileManager.default.fileExists(atPath: projectJson.path) ? parent : pkgURL
+        } else {
+            throw ExtractionError.invalidFormat
+        }
+
+        if FileManager.default.fileExists(atPath: zipDestinationURL.path) {
+            try FileManager.default.removeItem(at: zipDestinationURL)
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        proc.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", sourceFolder.path, zipDestinationURL.path]
+        try proc.run()
+        proc.waitUntilExit()
+        if proc.terminationStatus != 0 {
+            throw ExtractionError.zipExportFailed
+        }
     }
 
     private func extractEmbeddedMP4(from bytes: Data) -> Data? {
@@ -658,6 +819,11 @@ class PackageExtractor: ObservableObject {
     // Provide a temporary raw file URL (no conversion) for drag-and-drop out of the app.
     // Writes the original bytes exactly as stored in the package.
     func temporaryRawFileURL(for path: String) throws -> URL {
+        if let existingURL = directoryFilesByPath[path],
+            FileManager.default.fileExists(atPath: existingURL.path)
+        {
+            return existingURL
+        }
         let data = try dataFor(path: path)
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
             "WallpaperExtractorRaw", isDirectory: true)
@@ -686,10 +852,10 @@ class PackageExtractor: ObservableObject {
 
         // Find earliest occurrence of any category to unify into a single top-level folder
         let categories: [(token: String, folder: String)] = [
-            ("effects", "Effects"),
-            ("masks", "Masks"),
-            ("models", "Models"),
-            ("xray", "Xray"),
+            ("effects", "特效"),
+            ("masks", "遮罩"),
+            ("models", "模型"),
+            ("xray", "X光"),
         ]
         var chosen: (idx: Int, folder: String)? = nil
         for (token, folder) in categories {
@@ -712,7 +878,7 @@ class PackageExtractor: ObservableObject {
 
         // Only route to Main Images if there is a materials component and no higher-precedence category
         if lower.contains("materials") {
-            return ["Main Images", outputFileName].joined(separator: "/")
+            return ["主图片", outputFileName].joined(separator: "/")
         }
         return nil
     }
@@ -722,15 +888,21 @@ enum ExtractionError: LocalizedError {
     case accessDenied
     case invalidFormat
     case decompressionFailed
+    case emptyDirectory
+    case zipExportFailed
 
     var errorDescription: String? {
         switch self {
         case .accessDenied:
-            return "Unable to access the selected file"
+            return "无法访问所选文件"
         case .invalidFormat:
-            return "Invalid PKG file format"
+            return "无效的 PKG 文件格式"
         case .decompressionFailed:
-            return "Failed to decompress texture data"
+            return "纹理数据解压失败"
+        case .emptyDirectory:
+            return "所选创意工坊目录为空"
+        case .zipExportFailed:
+            return "打包导出 .zip 失败"
         }
     }
 }

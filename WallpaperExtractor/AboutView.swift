@@ -10,11 +10,11 @@ struct AboutView: View {
                 .font(.system(size: 60))
                 .foregroundColor(.blue)
 
-            Text("Wallpaper Extractor")
+            Text("壁纸提取器")
                 .font(.title)
                 .fontWeight(.bold)
 
-            Text("Version 1.0")
+            Text("版本 1.0")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
 
@@ -23,20 +23,20 @@ struct AboutView: View {
 
             // Description
             VStack(alignment: .leading, spacing: 12) {
-                Text("Download and extract Wallpaper Engine projects from Steam Workshop")
+                Text("从 Steam 创意工坊下载并提取 Wallpaper Engine 项目")
                     .font(.body)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
 
-                Text("Features:")
+                Text("功能：")
                     .font(.headline)
                     .padding(.top, 8)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    FeatureRow(icon: "photo", text: "Convert .tex textures to PNG")
-                    FeatureRow(icon: "play.rectangle", text: "Extract MP4 videos")
-                    FeatureRow(icon: "arrow.down.circle", text: "Download from Steam Workshop")
-                    FeatureRow(icon: "folder", text: "Export entire packages")
+                    FeatureRow(icon: "photo", text: "将 .tex 纹理转换为 PNG")
+                    FeatureRow(icon: "play.rectangle", text: "提取 MP4 视频")
+                    FeatureRow(icon: "arrow.down.circle", text: "从 Steam 创意工坊下载")
+                    FeatureRow(icon: "folder", text: "导出完整资源包")
                 }
                 .padding(.horizontal)
             }
@@ -46,14 +46,14 @@ struct AboutView: View {
 
             // Credits
             VStack(spacing: 8) {
-                Text("Created by")
+                Text("作者")
                     .font(.caption)
                     .foregroundColor(.secondary)
 
                 Link("TrinityHades", destination: URL(string: "https://github.com/TrinityHades")!)
                     .font(.body)
 
-                Text("Inspired by")
+                Text("灵感来源")
                     .font(.caption)
                     .foregroundColor(.secondary)
 
@@ -63,14 +63,14 @@ struct AboutView: View {
 
             // Support Button
             VStack(spacing: 8) {
-                Text("Support Development")
+                Text("支持开发")
                     .font(.caption)
                     .foregroundColor(.secondary)
 
                 Link(destination: URL(string: "https://buymeacoffee.com/trinityhades")!) {
                     HStack {
                         Image(systemName: "cup.and.saucer.fill")
-                        Text("Buy me 1mb of Mac Ram")
+                        Text("请我喝杯咖啡")
                     }
                     .font(.body)
                     .padding(.horizontal, 20)
@@ -85,7 +85,7 @@ struct AboutView: View {
 
 
             // Close Button
-            Button("Close") {
+            Button("关闭") {
                 dismiss()
             }
             .keyboardShortcut(.defaultAction)

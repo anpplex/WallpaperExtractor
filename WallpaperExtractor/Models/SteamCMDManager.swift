@@ -93,19 +93,27 @@ class SteamCMDManager: ObservableObject {
         }
 
         self.username = username
-        downloadProgress = "Logging in to Steam..."
+        downloadProgress = "正在登录 Steam…"
 
         do { try prepareSteamCMD() } catch { throw error }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
 
-        // Build command with optional Steam Guard code
-        var command = "cd '\(steamDirectoryURL.path)' && ./\(steamCMDURL.lastPathComponent)"
-        if let code = steamGuardCode, !code.isEmpty {
-            command += " +set_steam_guard_code \(code)"
+        // SteamCMD: login <user> [<pass>] [<Steam Guard code>]
+        // Pass guard code as the 3rd login arg (more reliable than +set_steam_guard_code alone).
+        // Shell-quote so passwords with special characters don't break the command.
+        let qUser = shellQuote(username)
+        let qPass = shellQuote(password)
+        var command =
+            "cd \(shellQuote(steamDirectoryURL.path)) && ./\(steamCMDURL.lastPathComponent)"
+        if let code = steamGuardCode?.trimmingCharacters(in: .whitespacesAndNewlines), !code.isEmpty
+        {
+            let qCode = shellQuote(code)
+            command += " +set_steam_guard_code \(qCode) +login \(qUser) \(qPass) \(qCode) +quit"
+        } else {
+            command += " +login \(qUser) \(qPass) +quit"
         }
-        command += " +login \(username) \(password) +quit"
 
         process.arguments = ["-c", command]
 
@@ -157,27 +165,27 @@ class SteamCMDManager: ObservableObject {
                                     || line.contains("two-factor")
                                 {
                                     self.downloadProgress =
-                                        "🔐 Waiting for Steam Guard approval on your mobile device..."
+                                        "🔐 请在手机 Steam 令牌上批准 Steam Guard…"
                                 } else if line.contains("Waiting for confirmation") {
                                     self.downloadProgress =
-                                        "🔐 Waiting for Steam Guard confirmation..."
+                                        "🔐 正在等待 Steam Guard 确认…"
                                 } else if line.contains("Waiting for client config")
                                     || line.contains("client config")
                                 {
-                                    self.downloadProgress = "⏳ Loading Steam configuration..."
+                                    self.downloadProgress = "⏳ 正在加载 Steam 配置…"
                                 } else if line.contains("Waiting for user info")
                                     || line.contains("user info")
                                 {
-                                    self.downloadProgress = "⏳ Retrieving user information..."
+                                    self.downloadProgress = "⏳ 正在获取用户信息…"
                                 } else if line.contains("Logging in user") {
-                                    self.downloadProgress = "🔄 Authenticating with Steam..."
+                                    self.downloadProgress = "🔄 正在验证 Steam 身份…"
                                 } else if line.contains("Logged in OK") || line.contains("Success")
                                 {
-                                    self.downloadProgress = "✅ Login successful!"
+                                    self.downloadProgress = "✅ 登录成功！"
                                 } else if line.contains("FAILED")
                                     || line.contains("Invalid Password")
                                 {
-                                    self.downloadProgress = "❌ Login failed"
+                                    self.downloadProgress = "❌ 登录失败"
                                 } else if !line.trimmingCharacters(in: .whitespacesAndNewlines)
                                     .isEmpty
                                 {
@@ -241,50 +249,62 @@ class SteamCMDManager: ObservableObject {
         }
 
         // Check for explicit login success in output, not just exit code
-        if loginFailed {
-            // Explicit failure detected in output
+        if loginFailed || !loginSucceeded {
             if allOutput.contains("Invalid Password") {
-                throw SteamCMDError.loginFailed("Invalid username or password")
-            } else if allOutput.contains("two-factor") || allOutput.contains("Steam Guard") {
+                throw SteamCMDError.loginFailed("用户名或密码无效")
+            }
+            // Steam Guard / machine not authorized (exit 5 is common)
+            if allOutput.contains("not been authenticated")
+                || allOutput.contains("Steam Guard")
+                || allOutput.contains("two-factor")
+                || allOutput.contains("SteamGuard")
+            {
                 throw SteamCMDError.loginFailed(
-                    "Steam Guard authentication required but not completed")
-            } else {
-                throw SteamCMDError.loginFailed("Login failed: \(allOutput)")
-            }
-        } else if loginSucceeded {
-            // Explicit success detected in output
-            isLoggedIn = true
-            downloadProgress = "✅ Successfully logged in!"
-        } else if process.terminationStatus == 0 {
-            // Process exited cleanly but no explicit success/failure - check for known issues
-            if allOutput.contains("operation not permitted") {
-                throw SteamCMDError.permissionDenied(
-                    "Execution blocked. Try moving steamcmd to ~/Steam and running: chmod +x steamcmd && xattr -d com.apple.quarantine steamcmd"
+                    """
+                    需要 Steam Guard 验证。请在下方填入手机令牌/邮箱里的最新验证码后重试（验证码约 30 秒过期）。\
+                    也可先在终端完成一次授权：cd ~/Steam && ./steamcmd.sh +login \(username)
+                    """
                 )
             }
-            // Exit code 0 but no "Logged in OK" - treat as uncertain/failed
-            throw SteamCMDError.loginFailed(
-                "Login process completed but status unclear. Output: \(allOutput)")
-        } else {
-            // Non-zero exit code
             if allOutput.contains("operation not permitted") {
                 throw SteamCMDError.permissionDenied(
-                    "Execution blocked. Try moving steamcmd to ~/Steam and running: chmod +x steamcmd && xattr -d com.apple.quarantine steamcmd"
+                    "执行被拦截。请将 steamcmd 移到 ~/Steam 并运行：chmod +x steamcmd && xattr -d com.apple.quarantine steamcmd"
                 )
             }
+            if loginFailed {
+                throw SteamCMDError.loginFailed("登录失败：\(allOutput)")
+            }
+            if process.terminationStatus == 0 {
+                throw SteamCMDError.loginFailed(
+                    "登录流程已结束，但状态不明确。输出：\(allOutput)")
+            }
             throw SteamCMDError.loginFailed(
-                "Process failed with exit code \(process.terminationStatus). Output: \(allOutput)")
+                "进程失败，退出码 \(process.terminationStatus)。输出：\(allOutput)")
         }
+
+        // Explicit success
+        isLoggedIn = true
+        downloadProgress = "✅ 已成功登录！"
+    }
+
+    /// Single-quote for safe inclusion in `zsh -c` command strings.
+    private func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     func parseWorkshopURL(_ urlString: String) throws -> String {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, trimmed.allSatisfy(\.isNumber) {
+            return trimmed
+        }
         // Extract workshop item ID from URL like:
         // https://steamcommunity.com/sharedfiles/filedetails/?id=2360329512
-        guard let url = URL(string: urlString),
+        guard let url = URL(string: trimmed),
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
             let queryItems = components.queryItems,
             let idItem = queryItems.first(where: { $0.name == "id" }),
-            let workshopID = idItem.value
+            let workshopID = idItem.value,
+            !workshopID.isEmpty
         else {
             throw SteamCMDError.invalidURL
         }
@@ -293,6 +313,18 @@ class SteamCMDManager: ObservableObject {
     }
 
     func downloadWorkshopItem(workshopID: String) async throws -> URL {
+        let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.path
+        let downloadPath =
+            "\(homeDirectory)/Library/Application Support/Steam/steamapps/workshop/content/\(workshopAppID)/\(workshopID)"
+        let cachedURL = URL(fileURLWithPath: downloadPath)
+        if FileManager.default.fileExists(
+            atPath: cachedURL.appendingPathComponent("project.json").path)
+        {
+            downloadProgress = "已从本地创意工坊缓存加载 \(workshopID)"
+            lastDownloadedPath = cachedURL
+            return cachedURL
+        }
+
         guard isSteamCMDInstalled else {
             throw SteamCMDError.notInstalled
         }
@@ -302,7 +334,7 @@ class SteamCMDManager: ObservableObject {
         }
 
         isDownloading = true
-        downloadProgress = "Downloading workshop item \(workshopID)..."
+        downloadProgress = "正在下载创意工坊项目 \(workshopID)…"
 
         defer {
             isDownloading = false
@@ -341,7 +373,7 @@ class SteamCMDManager: ObservableObject {
         print("[SteamCMD Download] Process completed with exit code: \(process.terminationStatus)")
 
         if process.terminationStatus == 0 {
-            downloadProgress = "Download complete!"
+            downloadProgress = "下载完成！"
 
             // The downloaded content is in ~/Library/Application Support/Steam/steamapps/workshop/content/431960/{workshopID}
             let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.path
@@ -354,14 +386,14 @@ class SteamCMDManager: ObservableObject {
                 return url
             } else {
                 throw SteamCMDError.downloadFailed(
-                    "Download completed but files not found at expected location")
+                    "下载已完成，但在预期位置未找到文件")
             }
         } else {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             let output = String(data: data, encoding: .utf8) ?? ""
             if output.contains("operation not permitted") {
                 throw SteamCMDError.permissionDenied(
-                    "Execution blocked. Try moving steamcmd to ~/Steam and running: chmod +x steamcmd && xattr -d com.apple.quarantine steamcmd"
+                    "执行被拦截。请将 steamcmd 移到 ~/Steam 并运行：chmod +x steamcmd && xattr -d com.apple.quarantine steamcmd"
                 )
             }
             throw SteamCMDError.downloadFailed(output)
@@ -425,7 +457,7 @@ class SteamCMDManager: ObservableObject {
             xattrDel.waitUntilExit()
             if xattrDel.terminationStatus != 0 {
                 throw SteamCMDError.permissionDenied(
-                    "Unable to remove quarantine from steamcmd. Run: xattr -d com.apple.quarantine \"\(path)\""
+                    "无法移除 steamcmd 的隔离属性。请运行：xattr -d com.apple.quarantine \"\(path)\""
                 )
             }
         }
@@ -445,14 +477,14 @@ class SteamCMDManager: ObservableObject {
 
         let archiveURL = URL(
             string: "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_osx.tar.gz")!
-        downloadProgress = "Downloading SteamCMD..."
+        downloadProgress = "正在下载 SteamCMD…"
 
         let (tmpFile, response) = try await URLSession.shared.download(from: archiveURL)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw SteamCMDError.downloadFailed("Failed to download SteamCMD")
+            throw SteamCMDError.downloadFailed("下载 SteamCMD 失败")
         }
 
-        downloadProgress = "Installing SteamCMD..."
+        downloadProgress = "正在安装 SteamCMD…"
         // Extract archive into baseDir
         let tar = Process()
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
@@ -460,7 +492,7 @@ class SteamCMDManager: ObservableObject {
         tar.arguments = ["-xzf", tmpFile.path]
         try tar.run()
         tar.waitUntilExit()
-        if tar.terminationStatus != 0 { throw SteamCMDError.downloadFailed("Extraction failed") }
+        if tar.terminationStatus != 0 { throw SteamCMDError.downloadFailed("解压失败") }
 
         // Pick the installed executable: prefer 'steamcmd', fallback to 'steamcmd.sh'
         let fm = FileManager.default
@@ -498,18 +530,18 @@ enum SteamCMDError: LocalizedError {
                 "Steam/steamcmd.sh"
             ).path
             return
-                "SteamCMD not found. Install it or choose an existing executable (expected at \(expected1) or \(expected2))."
+                "未找到 SteamCMD。请安装或选择已有可执行文件（期望路径：\(expected1) 或 \(expected2)）。"
         case .notLoggedIn:
-            return "You must be logged in to download workshop items"
+            return "必须先登录才能下载创意工坊项目"
         case .invalidURL:
             return
-                "Invalid Steam Workshop URL. Expected format: https://steamcommunity.com/sharedfiles/filedetails/?id=XXXXXXXXX"
+                "无效的 Steam 创意工坊链接。期望格式：https://steamcommunity.com/sharedfiles/filedetails/?id=XXXXXXXXX"
         case .loginFailed(let message):
-            return "Login failed: \(message)"
+            return "登录失败：\(message)"
         case .downloadFailed(let message):
-            return "Download failed: \(message)"
+            return "下载失败：\(message)"
         case .permissionDenied(let message):
-            return "Permission issue: \(message)"
+            return "权限问题：\(message)"
         }
     }
 }

@@ -19,6 +19,13 @@ struct WallpaperExtractorApp: App {
                 .onAppear {
                     // Cleanup temp directory once at launch
                     extractor.cleanupTemporaryRawDirectory()
+                    let args = CommandLine.arguments
+                    if let idx = args.firstIndex(of: "--open"), idx + 1 < args.count {
+                        let targetURL = URL(fileURLWithPath: args[idx + 1])
+                        Task {
+                            try? await extractor.extractPackage(from: targetURL)
+                        }
+                    }
                 }
                 .onOpenURL { url in
                     Task {

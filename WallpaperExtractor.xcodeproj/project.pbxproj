@@ -86,11 +86,12 @@
 				};
 			};
 			buildConfigurationList = 76CEE93A2EB87CAA0062A37F /* Build configuration list for PBXProject "WallpaperExtractor" */;
-			developmentRegion = en;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
 				Base,
+				"zh-Hans",
 			);
 			mainGroup = 76CEE9362EB87CAA0062A37F;
 			minimizedProjectReferenceProxies = 1;
@@ -272,6 +273,8 @@
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WallpaperExtractor/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "壁纸提取器";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Apache 2.0";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -319,6 +322,8 @@
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WallpaperExtractor/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "壁纸提取器";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Apache 2.0";
 				LD_RUNPATH_SEARCH_PATHS = (

@@ -2,6 +2,7 @@ import AVKit
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WebKit
 
 struct ContentView: View {
     @EnvironmentObject private var extractor: PackageExtractor
@@ -21,24 +22,24 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Button(action: { openPKGPicker() }) {
-                        Label("Open PKG…", systemImage: "folder")
+                        Label("打开 PKG…", systemImage: "folder")
                     }
                     .keyboardShortcut("o")
 
                     Button(action: { showingWorkshopSheet = true }) {
-                        Label("Download", systemImage: "arrow.down.circle")
+                        Label("下载", systemImage: "arrow.down.circle")
                     }
                     Button(action: { showingWorkshopManager = true }) {
-                        Label("Workshop", systemImage: "rectangle.grid.2x2")
+                        Label("创意工坊", systemImage: "rectangle.grid.2x2")
                     }
 
                     Button(action: { showingExportPanel = true }) {
-                        Label("Export…", systemImage: "square.and.arrow.down")
+                        Label("导出…", systemImage: "square.and.arrow.down")
                     }
                     .disabled(!extractor.canExport)
 
                     Button(action: { showingAbout = true }) {
-                        Label("About", systemImage: "info.circle")
+                        Label("关于", systemImage: "info.circle")
                     }
 
                 }
@@ -46,7 +47,7 @@ struct ContentView: View {
                 Divider()
                 ScrollView {
                     if extractor.fileTree.isEmpty {
-                        Text("No package loaded")
+                        Text("未加载任何包")
                             .foregroundColor(.secondary)
                             .padding()
                     } else {
@@ -88,14 +89,14 @@ struct ContentView: View {
                         PackageFilePreview(path: node.path)
                             .environmentObject(extractor)
                     } else {
-                        Text("Folder contains \(node.children.count) item(s)")
+                        Text("文件夹包含 \(node.children.count) 项")
                             .foregroundColor(.secondary)
                             .padding()
                     }
                     Spacer()
                 } else {
                     VStack(spacing: 12) {
-                        Text("Select a file or folder on the left")
+                        Text("请在左侧选择文件或文件夹")
                             .foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -131,8 +132,8 @@ struct ContentView: View {
         .sheet(isPresented: $showingAbout) {
             AboutView()
         }
-        .alert("Error", isPresented: $showingAlert) {
-            Button("OK", role: .cancel) {}
+        .alert("错误", isPresented: $showingAlert) {
+            Button("好", role: .cancel) {}
         } message: {
             Text(alertMessage)
         }
@@ -141,10 +142,10 @@ struct ContentView: View {
     private func openPKGPicker() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [UTType(filenameExtension: "pkg") ?? .data]
-        panel.prompt = "Open"
+        panel.allowedContentTypes = [UTType(filenameExtension: "pkg") ?? .data, .folder]
+        panel.prompt = "打开"
 
         // Default directory: Steam Workshop downloads for Wallpaper Engine (431960)
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -196,8 +197,16 @@ private struct PackageFilePreview: View {
             case .video(let url):
                 VideoPreview(url: url)
                     .padding()
+            case .text(let text):
+                ScrollView {
+                    Text(text)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .padding()
+                }
             case .unsupported:
-                Text("No preview available")
+                Text("无法预览")
                     .foregroundColor(.secondary)
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -213,13 +222,25 @@ private struct VideoPreview: View {
     let url: URL
     @State private var player: AVPlayer?
 
+    private var isWebM: Bool {
+        url.pathExtension.lowercased() == "webm"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VideoPlayer(player: player)
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.9))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+            if isWebM {
+                WebMVideoPreview(url: url)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black.opacity(0.9))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                VideoPlayer(player: player)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black.opacity(0.9))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
 
             Text(url.lastPathComponent)
                 .font(.caption)
@@ -229,6 +250,11 @@ private struct VideoPreview: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: url) {
+            guard !isWebM else {
+                player?.pause()
+                player = nil
+                return
+            }
             let newPlayer = AVPlayer(url: url)
             newPlayer.pause()
             player = newPlayer
@@ -237,6 +263,30 @@ private struct VideoPreview: View {
             player?.pause()
             player = nil
         }
+    }
+}
+
+private struct WebMVideoPreview: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.setValue(false, forKey: "drawsBackground")
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.loadedURL != url {
+            context.coordinator.loadedURL = url
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var loadedURL: URL?
     }
 }
 
@@ -276,19 +326,19 @@ private struct ExportOptionsSheet: View {
                 Image(systemName: "square.and.arrow.down")
                     .font(.system(size: 34))
                     .foregroundColor(.accentColor)
-                Text("Export Options")
+                Text("导出选项")
                     .font(.title2).bold()
             }
 
             Text(
-                "Choose what to export from the loaded package (\(extractor.entriesCount) entries)."
+                "选择要从已加载的包中导出的内容（共 \(extractor.entriesCount) 项）。"
             )
             .foregroundColor(.secondary)
 
             // Scrollable content to avoid clipping in small sheets
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    GroupBox(label: Text("Destination")) {
+                    GroupBox(label: Text("导出位置")) {
                         VStack(alignment: .leading, spacing: 8) {
                             if let dest = destinationURL {
                                 Text(dest.path)
@@ -296,14 +346,14 @@ private struct ExportOptionsSheet: View {
                                     .lineLimit(2)
                                     .truncationMode(.middle)
                             } else {
-                                Text("No folder selected")
+                                Text("未选择文件夹")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
                             HStack {
-                                Button("Choose Folder…") { pickFolder() }
+                                Button("选择文件夹…") { pickFolder() }
                                 if let dest = destinationURL {
-                                    Button("Reveal") {
+                                    Button("在访达中显示") {
                                         NSWorkspace.shared.activateFileViewerSelecting([dest])
                                     }
                                 }
@@ -312,30 +362,30 @@ private struct ExportOptionsSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    GroupBox(label: Text("Content Types")) {
+                    GroupBox(label: Text("内容类型")) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Toggle("Images (PNG/JPG/TEX->PNG)", isOn: $includeImages)
-                            Toggle("Videos (MP4)", isOn: $includeVideos)
-                            Toggle("Other Files (raw)", isOn: $includeOther)
+                            Toggle("图片（PNG/JPG/TEX→PNG）", isOn: $includeImages)
+                            Toggle("视频（MP4）", isOn: $includeVideos)
+                            Toggle("其他文件（原始）", isOn: $includeOther)
                         }
                     }
 
-                    GroupBox(label: Text("Structure")) {
-                        Toggle("Flatten folder structure (no subfolders)", isOn: $flattenFolders)
+                    GroupBox(label: Text("目录结构")) {
+                        Toggle("扁平化文件夹结构（无子目录）", isOn: $flattenFolders)
                     }
 
-                    GroupBox(label: Text("Presets")) {
-                        Toggle("Trinity's Preferred", isOn: $trinityPreferred)
+                    GroupBox(label: Text("预设")) {
+                        Toggle("Trinity 推荐设置", isOn: $trinityPreferred)
                             .help(
-                                "Images under 'materials' -> Main Images; consolidate effects/masks/models/xray into top-level folders while preserving deeper subpaths."
+                                "将 materials 下的图片归入「主图片」；把 effects/masks/models/xray 合并到顶层文件夹，并保留更深的子路径。"
                             )
                     }
 
-                    GroupBox(label: Text("Advanced")) {
+                    GroupBox(label: Text("高级")) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Toggle("Export mipmaps (all levels)", isOn: $exportMipmaps)
-                            Toggle("Non-premultiplied alpha", isOn: $nonPremultipliedAlpha)
-                            Toggle("Linear sRGB color space", isOn: $useLinearColorSpace)
+                            Toggle("导出全部 mipmap 级别", isOn: $exportMipmaps)
+                            Toggle("非预乘透明度", isOn: $nonPremultipliedAlpha)
+                            Toggle("线性 sRGB 色彩空间", isOn: $useLinearColorSpace)
                         }
                     }
                 }
@@ -344,9 +394,13 @@ private struct ExportOptionsSheet: View {
 
             // Button row pinned after scrollable content
             HStack {
-                Button("Cancel") { dismiss() }
+                Button("取消") { dismiss() }
+                Button("打包整包为 .zip…") {
+                    saveProjectAsZip()
+                }
+                .help("将整个创意工坊目录（含 Web / 视频 / 场景及 project.json）打包为 .zip，可直接上传到车机或安卓端 Wallpaper Engine")
                 Spacer()
-                Button("Reset Defaults") {
+                Button("恢复默认") {
                     destinationURL = nil
                     BookmarkStore.remove(forKey: "exportDestinationBookmark")
                     includeImages = true
@@ -355,8 +409,8 @@ private struct ExportOptionsSheet: View {
                     flattenFolders = false
                     trinityPreferred = false
                 }
-                .help("Clear saved destination and restore initial toggle values")
-                Button("Export") {
+                .help("清除已保存的导出位置并恢复初始开关状态")
+                Button("导出") {
                     guard let dest = destinationURL else { return }
                     let opts = PackageExtractor.ExportOptions(
                         includeImages: includeImages,
@@ -386,11 +440,28 @@ private struct ExportOptionsSheet: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
+        panel.prompt = "选择"
         panel.begin { response in
             if response == .OK { destinationURL = panel.url }
             if let url = destinationURL {
                 BookmarkStore.save(url: url, forKey: "exportDestinationBookmark")
+            }
+        }
+    }
+
+    private func saveProjectAsZip() {
+        let panel = NSSavePanel()
+        let defaultStem = extractor.loadedRootURL?.lastPathComponent ?? "WorkshopWallpaper"
+        panel.nameFieldStringValue = "\(defaultStem).zip"
+        panel.allowedContentTypes = [.zip]
+        panel.begin { response in
+            guard response == .OK, let zipURL = panel.url else { return }
+            do {
+                try extractor.exportProjectZip(to: zipURL)
+                NSWorkspace.shared.activateFileViewerSelecting([zipURL])
+                dismiss()
+            } catch {
+                NSSound.beep()
             }
         }
     }
@@ -484,12 +555,12 @@ struct ImageCard: View {
                 .truncationMode(.middle)
         }
         .contextMenu {
-            Button("Copy Image") {
+            Button("复制图片") {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 pasteboard.writeObjects([image])
             }
-            Button("Save Image...") {
+            Button("保存图片…") {
                 saveImage(image, name: name)
             }
         }
@@ -542,7 +613,7 @@ struct WorkshopDownloadView: View {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.system(size: 40))
                     .foregroundColor(.blue)
-                Text("Steam Workshop Downloader")
+                Text("Steam 创意工坊下载器")
                     .font(.title)
             }
             .padding(.top)
@@ -551,19 +622,19 @@ struct WorkshopDownloadView: View {
             HStack(spacing: 12) {
                 Image(systemName: "wrench.and.screwdriver")
                     .foregroundColor(.secondary)
-                Text("SteamCMD:")
+                Text("SteamCMD：")
                     .foregroundColor(.secondary)
-                Text(steamManager.effectiveSteamCMDURL?.path ?? "Not found")
+                Text(steamManager.effectiveSteamCMDURL?.path ?? "未找到")
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
                 if let eff = steamManager.effectiveSteamCMDURL {
-                    Button("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([eff]) }
+                    Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([eff]) }
                 }
-                Button("Change…") { showingSteamCMDPicker = true }
-                Button("Reset") {
+                Button("更改…") { showingSteamCMDPicker = true }
+                Button("重置") {
                     steamManager.resetSteamCMDPath()
                 }
             }
@@ -574,17 +645,17 @@ struct WorkshopDownloadView: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 50))
                         .foregroundColor(.orange)
-                    Text("SteamCMD Not Found")
+                    Text("未找到 SteamCMD")
                         .font(.headline)
-                    Text("Install SteamCMD or choose an existing steamcmd executable")
+                    Text("请安装 SteamCMD，或选择已有的 steamcmd 可执行文件")
                         .foregroundColor(.secondary)
                     Text(
-                        "Expected at: \(FileManager.default.homeDirectoryForCurrentUser.path)/Steam/steamcmd or steamcmd.sh"
+                        "期望路径：\(FileManager.default.homeDirectoryForCurrentUser.path)/Steam/steamcmd 或 steamcmd.sh"
                     )
                     .font(.caption)
                     .foregroundColor(.secondary)
                     HStack(spacing: 12) {
-                        Button("Install SteamCMD") {
+                        Button("安装 SteamCMD") {
                             Task {
                                 do {
                                     _ = try await steamManager.installSteamCMD()
@@ -593,9 +664,9 @@ struct WorkshopDownloadView: View {
                                 }
                             }
                         }
-                        Button("Choose steamcmd…") { showingSteamCMDPicker = true }
+                        Button("选择 steamcmd…") { showingSteamCMDPicker = true }
                     }
-                    Button("Install Instructions") {
+                    Button("安装说明") {
                         NSWorkspace.shared.open(
                             URL(string: "https://developer.valvesoftware.com/wiki/SteamCMD")!)
                     }
@@ -604,11 +675,11 @@ struct WorkshopDownloadView: View {
             } else if !steamManager.isLoggedIn {
                 // Login form
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Login to Steam")
+                    Text("登录 Steam")
                         .font(.headline)
 
                     Text(
-                        "After first successful login with Steam Guard, this Mac will be remembered and won't require codes for future logins."
+                        "首次使用 Steam Guard 成功登录后，本机会被记住，之后登录通常无需再输入验证码。"
                     )
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -630,18 +701,18 @@ struct WorkshopDownloadView: View {
 
                     if !isProcessing {
                         // Input fields
-                        TextField("Steam Username", text: $username)
+                        TextField("Steam 用户名", text: $username)
                             .textFieldStyle(.roundedBorder)
                             .textContentType(.username)
                             .autocorrectionDisabled(true)
                             .privacySensitive()
 
-                        SecureField("Password", text: $password)
+                        SecureField("密码", text: $password)
                             .textFieldStyle(.roundedBorder)
                             .textContentType(.password)
                             .privacySensitive()
 
-                        TextField("Steam Guard Code (optional)", text: $steamGuardCode)
+                        TextField("Steam Guard 验证码（可选）", text: $steamGuardCode)
                             .textFieldStyle(.roundedBorder)
                             .textContentType(.oneTimeCode)
                             .autocorrectionDisabled(true)
@@ -650,12 +721,12 @@ struct WorkshopDownloadView: View {
 
                         // Action row
                         HStack {
-                            Button("Cancel") { dismiss() }
+                            Button("取消") { dismiss() }
                             Spacer()
-                            Toggle("Remember Me", isOn: $rememberMe)
+                            Toggle("记住我", isOn: $rememberMe)
                                 .toggleStyle(.checkbox)
-                                .help("Stores credentials securely in Keychain on successful login")
-                            Button("Login") { submitLogin() }
+                                .help("登录成功后将凭据安全保存在钥匙串中")
+                            Button("登录") { submitLogin() }
                                 .buttonStyle(.borderedProminent)
                                 .disabled(username.isEmpty || password.isEmpty)
                         }
@@ -673,7 +744,7 @@ struct WorkshopDownloadView: View {
 
                             if steamManager.downloadProgress.contains("Steam Guard") {
                                 Text(
-                                    "Check your Steam Mobile app or enter the email / one‑time code above."
+                                    "请查看 Steam 手机令牌，或在上方输入邮箱 / 一次性验证码。"
                                 )
                                 .font(.caption)
                                 .foregroundColor(.secondary)
@@ -690,7 +761,7 @@ struct WorkshopDownloadView: View {
             } else if showingPKGPicker {
                 // PKG file picker (multiple PKG files found in workshop item)
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Found \(foundPKGFiles.count) PKG file(s)")
+                    Text("找到 \(foundPKGFiles.count) 个 PKG 文件")
                         .font(.headline)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
@@ -702,7 +773,7 @@ struct WorkshopDownloadView: View {
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                     Spacer()
-                                    Button("Extract") {
+                                    Button("提取") {
                                         Task {
                                             do {
                                                 try await extractor.extractPackage(from: pkgURL)
@@ -722,7 +793,7 @@ struct WorkshopDownloadView: View {
                     }
                     .frame(maxHeight: 300)
                     HStack {
-                        Button("Close") { showingPKGPicker = false }
+                        Button("关闭") { showingPKGPicker = false }
                         Spacer()
                     }
                 }
@@ -731,11 +802,11 @@ struct WorkshopDownloadView: View {
             } else {
                 // Workshop URL input
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Logged in as: \(steamManager.username)")
+                    Text("已登录：\(steamManager.username)")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
 
-                    Text("Enter Workshop URL")
+                    Text("输入创意工坊链接")
                         .font(.headline)
 
                     TextField(
@@ -752,13 +823,13 @@ struct WorkshopDownloadView: View {
                     }
 
                     HStack {
-                        Button("Cancel") {
+                        Button("取消") {
                             dismiss()
                         }
 
                         Spacer()
 
-                        Button("Download & Extract") {
+                        Button("下载并提取") {
                             Task {
                                 isProcessing = true
                                 do {
@@ -770,11 +841,17 @@ struct WorkshopDownloadView: View {
                                     foundPKGFiles = try steamManager.findPKGFiles(in: downloadPath)
 
                                     if foundPKGFiles.isEmpty {
-                                        throw SteamCMDError.downloadFailed(
-                                            "No .pkg files found in the downloaded workshop item")
+                                        // Web / Video / Image Workshop items do not contain a .pkg archive;
+                                        // load the downloaded Workshop project folder directly!
+                                        try await extractor.loadDirectory(from: downloadPath)
+                                        NotificationCenter.default.post(
+                                            name: .workshopItemsChanged, object: nil)
+                                        dismiss()
                                     } else if foundPKGFiles.count == 1 {
                                         // Auto-extract if only one PKG file
                                         try await extractor.extractPackage(from: foundPKGFiles[0])
+                                        NotificationCenter.default.post(
+                                            name: .workshopItemsChanged, object: nil)
                                         dismiss()
                                     } else {
                                         // Show picker if multiple PKG files

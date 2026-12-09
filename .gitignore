@@ -71,3 +71,4 @@ Test/
 
 # GitShift personal account configuration
 **/github-accounts.json
+buildServer.json

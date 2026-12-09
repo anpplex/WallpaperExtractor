@@ -1,190 +1,103 @@
-[Back to top](#top)
-<a name="top"></a>
-
 <div align="center">
-  <img src="WallpaperExtractor/new_icon.icon/Assets/WallpaperExtractorIcon.svg" alt="Wallpaper Extractor Logo" width="200"/>
-  
-  # Wallpaper Extractor
-  
-[![macOS](https://img.shields.io/badge/macOS-15.1%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
+  <img src="WallpaperExtractor/new_icon.icon/Assets/WallpaperExtractorIcon.svg" alt="壁纸提取器图标" width="180"/>
+
+  # 壁纸提取器 (Wallpaper Extractor)
+
+**简体中文** | [English](#english)
+
+[![macOS](https://img.shields.io/badge/macOS-15.6%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5.9%2B-FA7343?logo=swift&logoColor=white)](https://swift.org)
 [![Xcode](https://img.shields.io/badge/Xcode-15.0%2B-147EFB?logo=xcode&logoColor=white)](https://developer.apple.com/xcode/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![GitHub release](https://img.shields.io/github/v/release/trinityhades/WallpaperExtractor?display_name=tag)](#)
-[![GitHub last commit](https://img.shields.io/github/last-commit/trinityhades/WallpaperExtractor)](#)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE.md)
+[![GitHub release](https://img.shields.io/github/v/release/anpplex/WallpaperExtractor?display_name=tag)](https://github.com/anpplex/WallpaperExtractor/releases)
+[![GitHub last commit](https://img.shields.io/github/last-commit/anpplex/WallpaperExtractor)](https://github.com/anpplex/WallpaperExtractor)
 
-⭐ Star us on GitHub — your support motivates me a lot! 🙏
-
-[![Share](https://img.shields.io/badge/share-000000?logo=x&logoColor=white)](https://x.com/intent/tweet?text=Check%20out%20this%20project%20on%20GitHub:%20https://github.com/trinityhades/WallpaperExtractor%20%23WallpaperEngine%20%23macOS)
-[![Share](https://img.shields.io/badge/share-1877F2?logo=facebook&logoColor=white)](https://www.facebook.com/sharer/sharer.php?u=https://github.com/trinityhades/WallpaperExtractor)
-[![Share](https://img.shields.io/badge/share-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/sharing/share-offsite/?url=https://github.com/trinityhades/WallpaperExtractor)
-
-A powerful **macOS** application for downloading and extracting Wallpaper Engine projects directly from the Steam Workshop.
+专为 **macOS** 打造的 Wallpaper Engine 资源解包与 Steam 创意工坊下载工具，基于 SwiftUI 原生开发。
 
 </div>
 
-## 📑 Table of Contents
-- [About](#-about)
-- [Features](#-features)
-- [Installation](#-installation)
-  - [Building from Source](#building-from-source)
-  - [Installing SteamCMD](#installing-steamcmd)
-- [Usage](#-usage)
-  - [Steam Workshop Downloads](#steam-workshop-downloads)
-  - [Local PKG Files](#local-pkg-files)
-- [Supported Formats](#-supported-formats)
-- [Technical Details](#-technical-details)
-- [Support](#-support)
-- [Credits](#-credits)
-- [Requirements](#-requirements)
-- [License](#-license)
-- [Disclaimer](#%EF%B8%8F-disclaimer)
+## ✨ 核心特性
 
-## 🚀 About
+- **简体中文原生界面**：全界面中文化，覆盖本地 `.pkg` 打开、创意工坊管理、右侧文件预览与导出选项全流程。
+- **`.pkg` 解包与纹理转换**：
+  - 树形浏览 `.pkg` 内部完整目录与文件大小，支持直接拖拽任意原始文件到访达。
+  - 自动将 `.tex` 解码转换为 PNG（支持 `RGBA8888`、`DXT1`、`DXT3`、`DXT5`、`RG88`、`R8` 与 `TEXB0001–0004` 容器及 mipmap 导出）。
+  - 自动识别并提取 `.tex` 内嵌 MP4 视频，支持应用内直接播放预览。
+- **无 `.pkg` 的 Web / 视频创意工坊项目直读（v2.1.0）**：
+  - 直接加载仅含 `project.json`、`index.html`、`.webm` / `.mp4` / `.webp` 的 Web 互动与视频壁纸目录，不再要求目录内必须包含 `.pkg`。
+  - 支持 `.webm` 视频、常见图片与 `JSON / HTML / JS / CSS / 着色器` 文本原生预览。
+  - **一键打包为 `.zip`**：导出面板支持「打包整包为 .zip…」，可直接上传至移动端或车机端 Wallpaper Engine 导入运行。
+- **SteamCMD 创意工坊集成**：
+  - 支持 Steam 账号密码与 Steam Guard 手机/邮箱令牌登录验证。
+  - 输入创意工坊链接或纯数字 ID 即可下载并自动载入；本机已下载的缓存项目支持本地秒开，无需重复联网校验。
+- **灵活导出**：支持按图片 / 视频 / 原始文件分类导出、目录扁平化，以及「按分类整理目录」预设（自动归整 `materials`、`effects`、`masks`、`models`、`xray`）。
 
-**Wallpaper Extractor** is a native macOS application designed to seamlessly download and extract Wallpaper Engine content from Steam Workshop. Built with Swift and SwiftUI, it provides an intuitive interface for browsing package contents, converting textures, and extracting media files with professional-grade quality.
+## 📦 安装与构建
 
-## ✨ Features
+### 下载发布版
 
-- 🔍 **Browse Package Contents**: View the file tree of Wallpaper Engine `.pkg` files with hierarchical indentation
-- 🎨 **Texture Conversion**: Automatically converts `.tex` texture files to PNG format
-  - Supports RGBA8888, DXT1, DXT3, DXT5, RG88, and R8 formats
-  - Handles PNG-embedded textures from TEXB containers
-- 🎬 **Video Extraction**: Detects and extracts MP4 videos embedded in `.tex` files
-- 📦 **Steam Workshop Integration**: Download wallpapers directly from Steam Workshop
-  - Automatic Steam Guard authentication support
-  - Real-time download progress tracking
-- 💾 **Export…**: Choose destination; selectively export Images, Videos, Other files; optional Flatten; and a "Trinity's Preferred" preset that puts Materials PNGs into `Main Images` and consolidates `effects`, `masks`, `models`, and `xray` into unified top-level folders. Automatically opens the export folder in Finder.
-- 🖱️ **Drag Raw Files Out**: Drag any file from the package tree directly to Finder — exports the original bytes without conversion.
-- 🖼️ **Live Preview**: Preview images directly in the app
+前往 [Releases](https://github.com/anpplex/WallpaperExtractor/releases) 下载最新版本压缩包，解压后将 `WallpaperExtractor.app` 拖入「应用程序」目录即可使用。
 
-## 📦 Installation
+### 从源码编译
 
-1. Download the latest release
-2. Move to Applications folder
-3. Install SteamCMD for Workshop downloads (see below)
-
-### Building from Source
-
-1. Clone the repository:
+1. 克隆仓库：
 ```bash
-git clone https://github.com/trinityhades/WallpaperExtractor.git
+git clone https://github.com/anpplex/WallpaperExtractor.git
 cd WallpaperExtractor
 ```
 
-2. Open the project in Xcode:
+2. 使用命令行或 Xcode 编译 Release 版：
 ```bash
-open WallpaperExtractor.xcodeproj
+xcodebuild -project WallpaperExtractor.xcodeproj \
+  -scheme WallpaperExtractor \
+  -configuration Release \
+  CODE_SIGN_IDENTITY="-" \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGNING_ALLOWED=YES \
+  build
 ```
 
-3. Build and run:
-   - Select your target device (Mac)
-   - Press `⌘ + R` to build and run
-   - Or use `⌘ + B` to build only
+### 安装 SteamCMD（用于下载创意工坊项目）
 
-**Requirements:**
-- Xcode 15.0 or later
-- macOS 15.1 SDK or later
-- Swift 5.9+
-
-### Installing SteamCMD
-
-1. Create a directory for SteamCMD:
 ```bash
-mkdir ~/Steam && cd ~/Steam
-```
-
-2. Download and extract SteamCMD for macOS:
-```bash
+mkdir -p ~/Steam && cd ~/Steam
 curl -sqL "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_osx.tar.gz" | tar zxvf -
 ```
 
-3. Verify installation:
-```bash
-ls ~/Steam/steamcmd.sh
-```
+也可直接在应用内「下载」弹窗中点击「安装 SteamCMD」自动下载解压配置。
 
-## 📚 Usage
+## 💻 运行环境
 
-### Steam Workshop Downloads
+- macOS 15.6 或更高版本（Apple Silicon）
+- SteamCMD（仅从 Steam 创意工坊下载新项目时需要）
+- Xcode 15.0+（仅从源码编译时需要）
 
-1. Click the **Workshop** button in the toolbar
-2. Log in with your Steam credentials (supports Steam Guard Mobile Authenticator)
-3. Paste a Steam Workshop URL (e.g., `https://steamcommunity.com/sharedfiles/filedetails/?id=2360329512`)
-4. Click **Download & Extract**
-5. Select which `.pkg` file to extract if multiple are found
+## 📃 开源协议
 
-## Local PKG Files
+本项目基于 [Apache License 2.0](LICENSE.md) 协议开源。
 
-1. Click **Open PKG...** to browse for a local `.pkg` file
-2. Browse the file tree to explore contents
-3. Click **Export…** to choose a destination and select what to export (Images, Videos, Other files) and whether to flatten folders
+## ⚠️ 免责声明
 
-## 🎯 Supported Formats
-
-### Input
-- `.pkg` - Wallpaper Engine package files
-- `.tex` - Wallpaper Engine texture files (various formats)
-
-### Output
-- `.png` - Converted texture images
-- `.mp4` - Extracted video files
-- `.json`, `.vert`, `.frag` - Shader and configuration files (copied as-is)
-
-## 🔧 Technical Details
-
-### Texture Formats
-- **RGBA8888** (Format 0): 32-bit color with alpha
-- **DXT1** (Format 7): BC1 compression
-- **DXT3** (Format 6): BC2 compression with explicit alpha
-- **DXT5** (Format 4): BC3 compression with interpolated alpha
-- **RG88** (Format 8): 2-channel textures
-- **R8** (Format 9): Single-channel grayscale
-
-### Container Versions
-- **TEXB0001-0002**: Basic containers
-- **TEXB0003**: With FreeImageFormat support
-- **TEXB0004**: Enhanced format with MP4 support
-
-## 💖 Support
-
-If you find this tool useful, consider supporting development:
-
-<a href="https://buymeacoffee.com/trinityhades" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
-
-## 🙏 Credits
-
-This project was inspired by [RePKG](https://github.com/notscuffed/repkg) by notscuffed, which provided invaluable insights into the Wallpaper Engine package format.
-
-## 💻 Requirements
-
-- macOS 15.1 or later
-- SteamCMD (for Workshop downloads)
-- Xcode 15.0+ (for building from source)
-- Swift 5.9+
-
-## 📃 License
-
-Copyright 2025 Trinity Hades
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
-See the [LICENSE](LICENSE) file for details.
-
-## ⚠️ Disclaimer
-
-This tool is not affiliated with or endorsed by Wallpaper Engine or Valve Corporation. Please respect content creators' rights and only extract content you have permission to use.
+本工具与 Wallpaper Engine 或 Valve Corporation 无任何关联或背书关系。请尊重原作者版权，仅在获得合法授权的范围内使用提取的资源内容。
 
 ---
 
-[Back to top](#top)
+## English
+
+A native **macOS** (SwiftUI) application for unpacking Wallpaper Engine `.pkg` files and downloading/previewing Steam Workshop items.
+
+### Key Highlights (v2.1.0)
+- **Simplified Chinese UI** across package browsing, SteamCMD downloads, Workshop library management, preview, and export sheets.
+- **PKG & TEX Extraction**: Browse hierarchical `.pkg` entries, drag out raw files, decode `.tex` textures (`RGBA8888`, `DXT1/3/5`, `RG88`, `R8`, `TEXB0001–0004`, optional mipmaps) to PNG, and extract embedded MP4 videos.
+- **Non-PKG Web & Video Workshop Support**: Directly load and export uncompressed Workshop folders (`project.json`, `index.html`, `.webm`, `.mp4`, `.webp`), with built-in `.webm` and text previews plus one-click `.zip` packaging (`打包整包为 .zip…`).
+- **SteamCMD Workshop Integration**: Login with Steam Guard support, download by Workshop URL or numeric ID, and instant cache loading for already downloaded items.
+
+### Build & Download
+- Prebuilt releases: [GitHub Releases](https://github.com/anpplex/WallpaperExtractor/releases)
+- Clone & build:
+  ```bash
+  git clone https://github.com/anpplex/WallpaperExtractor.git
+  cd WallpaperExtractor
+  xcodebuild -project WallpaperExtractor.xcodeproj -scheme WallpaperExtractor -configuration Release CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES build
+  ```
+- Requirements: macOS 15.6+, SteamCMD (for Workshop downloads), Xcode 15.0+ (for building from source). Licensed under [Apache License 2.0](LICENSE.md).

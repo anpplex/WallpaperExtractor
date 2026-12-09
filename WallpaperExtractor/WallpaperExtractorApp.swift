@@ -1,10 +1,3 @@
-//
-//  WallpaperExtractorApp.swift
-//  WallpaperExtractor
-//
-//  Created by TrinityHades on 11/2/25.
-//
-
 import SwiftUI
 
 @main

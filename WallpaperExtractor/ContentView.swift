@@ -375,7 +375,7 @@ private struct ExportOptionsSheet: View {
                     }
 
                     GroupBox(label: Text("预设")) {
-                        Toggle("Trinity 推荐设置", isOn: $trinityPreferred)
+                        Toggle("按分类整理目录", isOn: $trinityPreferred)
                             .help(
                                 "将 materials 下的图片归入「主图片」；把 effects/masks/models/xray 合并到顶层文件夹，并保留更深的子路径。"
                             )

@@ -21,6 +21,8 @@ class SteamCMDManager: ObservableObject {
     }
 
     private static let defaultsKey = "steamcmd.path"
+    private static let usernameDefaultsKey = "steamcmd.username"
+    private var userSignedOutManually: Bool = false
 
     private var defaultSteamCMDURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -46,12 +48,31 @@ class SteamCMDManager: ObservableObject {
     }
 
     private var steamDirectoryURL: URL { steamCMDURL.deletingLastPathComponent() }
+
+    private var steamDataDirectoryURLs: [URL] {
+        let appSupportSteam = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library")
+            .appendingPathComponent("Application Support")
+            .appendingPathComponent("Steam")
+        var candidates = [appSupportSteam]
+        if steamDirectoryURL.standardizedFileURL != appSupportSteam.standardizedFileURL {
+            candidates.append(steamDirectoryURL)
+        }
+        return candidates
+    }
+
     let workshopAppID = "431960"  // Wallpaper Engine
 
     init() {
         if let saved = UserDefaults.standard.string(forKey: Self.defaultsKey) {
             let url = URL(fileURLWithPath: saved)
             if FileManager.default.fileExists(atPath: url.path) { configuredSteamCMDPath = url }
+        }
+        if let savedUser = UserDefaults.standard.string(forKey: Self.usernameDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !savedUser.isEmpty
+        {
+            username = savedUser
         }
         checkLoginStatus()
     }
@@ -76,15 +97,59 @@ class SteamCMDManager: ObservableObject {
     }
 
     func checkLoginStatus() {
-        // Check if there's a saved login by looking for the loginusers.vdf file
-        let steamPath = steamDirectoryURL.appendingPathComponent("steamapps").path
-        if FileManager.default.fileExists(atPath: steamPath) {
-            // Try to read config to see if logged in
-            let configPath = steamDirectoryURL.appendingPathComponent("config/config.vdf").path
-            if FileManager.default.fileExists(atPath: configPath) {
-                isLoggedIn = true
+        let savedUser =
+            UserDefaults.standard.string(forKey: Self.usernameDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        var hasConnectCache = false
+        var detectedAccounts: [String] = []
+
+        for dir in steamDataDirectoryURLs {
+            let configURL = dir.appendingPathComponent("config/config.vdf")
+            guard let content = try? String(contentsOf: configURL, encoding: .utf8) else {
+                continue
+            }
+            let summary = SteamVDFConfigParser.parse(content)
+            if summary.hasConnectCache {
+                hasConnectCache = true
+            }
+            if !summary.accounts.isEmpty {
+                detectedAccounts = summary.accounts
+            }
+            if hasConnectCache {
+                break
             }
         }
+
+        let resolvedUsername: String
+        if !savedUser.isEmpty,
+            detectedAccounts.isEmpty
+                || detectedAccounts.contains(where: {
+                    $0.caseInsensitiveCompare(savedUser) == .orderedSame
+                })
+        {
+            resolvedUsername = savedUser
+        } else if let firstAccount = detectedAccounts.first, !firstAccount.isEmpty {
+            resolvedUsername = firstAccount
+        } else {
+            resolvedUsername = savedUser
+        }
+
+        if !resolvedUsername.isEmpty {
+            username = resolvedUsername
+        }
+
+        if userSignedOutManually {
+            isLoggedIn = false
+            return
+        }
+
+        isLoggedIn = hasConnectCache && !resolvedUsername.isEmpty
+    }
+
+    func logout() {
+        userSignedOutManually = true
+        isLoggedIn = false
     }
 
     func login(username: String, password: String, steamGuardCode: String? = nil) async throws {
@@ -118,10 +183,12 @@ class SteamCMDManager: ObservableObject {
         process.arguments = ["-c", command]
 
         let pipe = Pipe()
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = pipe
 
         try process.run()
+        try? pipe.fileHandleForWriting.close()
 
         // Read output on a background thread and update UI on main thread
         var allOutput = ""
@@ -283,6 +350,10 @@ class SteamCMDManager: ObservableObject {
         }
 
         // Explicit success
+        userSignedOutManually = false
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.username = trimmedUser
+        UserDefaults.standard.set(trimmedUser, forKey: Self.usernameDefaultsKey)
         isLoggedIn = true
         downloadProgress = "✅ 已成功登录！"
     }
@@ -333,6 +404,12 @@ class SteamCMDManager: ObservableObject {
             throw SteamCMDError.notLoggedIn
         }
 
+        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !loginUser.isEmpty else {
+            isLoggedIn = false
+            throw SteamCMDError.sessionExpired("未找到已登录的 Steam 用户名，请重新登录")
+        }
+
         isDownloading = true
         downloadProgress = "正在下载创意工坊项目 \(workshopID)…"
 
@@ -345,59 +422,93 @@ class SteamCMDManager: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         let cmd =
-            "cd '\(steamDirectoryURL.path)' && ./\(steamCMDURL.lastPathComponent) +login \(username) "
-            + "+workshop_download_item \(workshopAppID) \(workshopID) validate +quit"
+            "cd \(shellQuote(steamDirectoryURL.path)) && ./\(shellQuote(steamCMDURL.lastPathComponent)) "
+            + "+login \(shellQuote(loginUser)) "
+            + "+workshop_download_item \(shellQuote(workshopAppID)) \(shellQuote(workshopID)) validate +quit"
         process.arguments = ["-c", cmd]
 
         let pipe = Pipe()
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = pipe
 
-        // Read output asynchronously
-        let outputHandle = pipe.fileHandleForReading
-        outputHandle.readabilityHandler = { handle in
-            let data = handle.availableData
-            if let output = String(data: data, encoding: .utf8), !output.isEmpty {
-                print("[SteamCMD Download] \(output)", terminator: "")
-                Task { @MainActor in
-                    self.downloadProgress =
-                        output.components(separatedBy: "\n").last ?? self.downloadProgress
-                }
-            }
-        }
-
         try process.run()
-        process.waitUntilExit()
+        try? pipe.fileHandleForWriting.close()
 
-        outputHandle.readabilityHandler = nil
-        print("[SteamCMD Download] Process completed with exit code: \(process.terminationStatus)")
-
-        if process.terminationStatus == 0 {
-            downloadProgress = "下载完成！"
-
-            // The downloaded content is in ~/Library/Application Support/Steam/steamapps/workshop/content/431960/{workshopID}
-            let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.path
-            let downloadPath =
-                "\(homeDirectory)/Library/Application Support/Steam/steamapps/workshop/content/\(workshopAppID)/\(workshopID)"
-            let url = URL(fileURLWithPath: downloadPath)
-
-            if FileManager.default.fileExists(atPath: downloadPath) {
-                lastDownloadedPath = url
-                return url
-            } else {
-                throw SteamCMDError.downloadFailed(
-                    "下载已完成，但在预期位置未找到文件")
-            }
-        } else {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let output = String(data: data, encoding: .utf8) ?? ""
-            if output.contains("operation not permitted") {
-                throw SteamCMDError.permissionDenied(
-                    "执行被拦截。请将 steamcmd 移到 ~/Steam 并运行：chmod +x steamcmd && xattr -d com.apple.quarantine steamcmd"
-                )
-            }
-            throw SteamCMDError.downloadFailed(output)
+        final class OutputBox: @unchecked Sendable {
+            var text = ""
         }
+        let outputBox = OutputBox()
+
+        let exitCode: Int32 = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outputHandle = pipe.fileHandleForReading
+                while true {
+                    let data = outputHandle.availableData
+                    if data.isEmpty { break }
+                    if let chunk = String(data: data, encoding: .utf8), !chunk.isEmpty {
+                        outputBox.text += chunk
+                        print("[SteamCMD Download] \(chunk)", terminator: "")
+                        let latestLine = chunk
+                            .components(separatedBy: .newlines)
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .last { !$0.isEmpty }
+                        if let latestLine {
+                            Task { @MainActor in
+                                self.downloadProgress = String(latestLine.prefix(120))
+                            }
+                        }
+                    }
+                }
+                process.waitUntilExit()
+                continuation.resume(returning: process.terminationStatus)
+            }
+        }
+
+        let allOutput = outputBox.text
+        print("[SteamCMD Download] Process completed with exit code: \(exitCode)")
+
+        if exitCode == 0 && FileManager.default.fileExists(atPath: downloadPath) {
+            downloadProgress = "下载完成！"
+            lastDownloadedPath = cachedURL
+            return cachedURL
+        }
+
+        if Self.isAuthFailureOutput(allOutput) {
+            isLoggedIn = false
+            throw SteamCMDError.sessionExpired("Steam 登录会话已失效，请重新登录")
+        }
+
+        if allOutput.contains("operation not permitted") {
+            throw SteamCMDError.permissionDenied(
+                "执行被拦截。请将 steamcmd 移到 ~/Steam 并运行：chmod +x steamcmd && xattr -d com.apple.quarantine steamcmd"
+            )
+        }
+
+        if exitCode == 0 {
+            throw SteamCMDError.downloadFailed("下载已完成，但在预期位置未找到文件")
+        }
+
+        let trimmedOutput = allOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        throw SteamCMDError.downloadFailed(
+            trimmedOutput.isEmpty ? "SteamCMD 进程失败，退出码 \(exitCode)" : trimmedOutput
+        )
+    }
+
+    private static func isAuthFailureOutput(_ output: String) -> Bool {
+        let lower = output.lowercased()
+        let indicators = [
+            "cached credentials not found",
+            "not been authenticated",
+            "invalid password",
+            "login failure",
+            "account logon denied",
+            "steam guard",
+            "two-factor",
+            "not logged on",
+            "password:",
+        ]
+        return indicators.contains { lower.contains($0) }
     }
 
     func findPKGFiles(in directory: URL) throws -> [URL] {
@@ -515,6 +626,7 @@ class SteamCMDManager: ObservableObject {
 enum SteamCMDError: LocalizedError {
     case notInstalled
     case notLoggedIn
+    case sessionExpired(String)
     case invalidURL
     case loginFailed(String)
     case downloadFailed(String)
@@ -533,6 +645,8 @@ enum SteamCMDError: LocalizedError {
                 "未找到 SteamCMD。请安装或选择已有可执行文件（期望路径：\(expected1) 或 \(expected2)）。"
         case .notLoggedIn:
             return "必须先登录才能下载创意工坊项目"
+        case .sessionExpired(let message):
+            return message
         case .invalidURL:
             return
                 "无效的 Steam 创意工坊链接。期望格式：https://steamcommunity.com/sharedfiles/filedetails/?id=XXXXXXXXX"
@@ -543,5 +657,134 @@ enum SteamCMDError: LocalizedError {
         case .permissionDenied(let message):
             return "权限问题：\(message)"
         }
+    }
+}
+
+nonisolated struct SteamVDFConfigSummary: Equatable, Sendable {
+    let hasConnectCache: Bool
+    let accounts: [String]
+}
+
+nonisolated enum SteamVDFConfigParser {
+    static func parse(_ content: String) -> SteamVDFConfigSummary {
+        var hasConnectCache = false
+        var accounts: [String] = []
+        var seenAccounts = Set<String>()
+
+        let tokens = tokenize(content)
+        var sectionStack: [String] = []
+        var pendingKey: String?
+
+        for token in tokens {
+            switch token {
+            case .openBrace:
+                let sectionName = pendingKey ?? ""
+                sectionStack.append(sectionName)
+                pendingKey = nil
+                if sectionStack.count >= 2,
+                    sectionStack[sectionStack.count - 2].caseInsensitiveCompare("Accounts")
+                        == .orderedSame,
+                    !sectionName.isEmpty
+                {
+                    let lower = sectionName.lowercased()
+                    if seenAccounts.insert(lower).inserted {
+                        accounts.append(sectionName)
+                    }
+                }
+            case .closeBrace:
+                if !sectionStack.isEmpty {
+                    sectionStack.removeLast()
+                }
+                pendingKey = nil
+            case .string(let value):
+                if let key = pendingKey {
+                    if let currentSection = sectionStack.last,
+                        currentSection.caseInsensitiveCompare("ConnectCache") == .orderedSame,
+                        !key.isEmpty,
+                        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    {
+                        hasConnectCache = true
+                    }
+                    pendingKey = nil
+                } else {
+                    pendingKey = value
+                }
+            }
+        }
+
+        return SteamVDFConfigSummary(hasConnectCache: hasConnectCache, accounts: accounts)
+    }
+
+    private enum Token {
+        case openBrace
+        case closeBrace
+        case string(String)
+    }
+
+    private static func tokenize(_ content: String) -> [Token] {
+        var tokens: [Token] = []
+        let scalars = Array(content.unicodeScalars)
+        let count = scalars.count
+        var i = 0
+
+        while i < count {
+            let c = scalars[i]
+            if c == " " || c == "\t" || c == "\r" || c == "\n" {
+                i += 1
+                continue
+            }
+            if c == "/" && i + 1 < count && scalars[i + 1] == "/" {
+                i += 2
+                while i < count && scalars[i] != "\n" { i += 1 }
+                continue
+            }
+            if c == "{" {
+                tokens.append(.openBrace)
+                i += 1
+                continue
+            }
+            if c == "}" {
+                tokens.append(.closeBrace)
+                i += 1
+                continue
+            }
+            if c == "\"" {
+                i += 1
+                var value = String.UnicodeScalarView()
+                while i < count {
+                    let ch = scalars[i]
+                    if ch == "\\" && i + 1 < count {
+                        i += 1
+                        value.append(scalars[i])
+                        i += 1
+                        continue
+                    }
+                    if ch == "\"" {
+                        i += 1
+                        break
+                    }
+                    value.append(ch)
+                    i += 1
+                }
+                tokens.append(.string(String(value)))
+                continue
+            }
+            var value = String.UnicodeScalarView()
+            while i < count {
+                let ch = scalars[i]
+                if ch == " " || ch == "\t" || ch == "\r" || ch == "\n" || ch == "{" || ch == "}"
+                    || ch == "\""
+                {
+                    break
+                }
+                value.append(ch)
+                i += 1
+            }
+            if !value.isEmpty {
+                tokens.append(.string(String(value)))
+            }
+        }
+
+        return tokens
     }
 }

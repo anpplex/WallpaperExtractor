@@ -137,6 +137,9 @@ struct ContentView: View {
         } message: {
             Text(alertMessage)
         }
+        .onChange(of: extractor.fileTree) { _, _ in
+            selectedNode = nil
+        }
     }
 
     private func openPKGPicker() {
@@ -235,7 +238,7 @@ private struct VideoPreview: View {
                     .background(Color.black.opacity(0.9))
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             } else {
-                VideoPlayer(player: player)
+                NativeVideoPlayerView(player: player)
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.black.opacity(0.9))
@@ -250,8 +253,8 @@ private struct VideoPreview: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: url) {
+            player?.pause()
             guard !isWebM else {
-                player?.pause()
                 player = nil
                 return
             }
@@ -263,6 +266,29 @@ private struct VideoPreview: View {
             player?.pause()
             player = nil
         }
+    }
+}
+
+private struct NativeVideoPlayerView: NSViewRepresentable {
+    let player: AVPlayer?
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
+        }
+    }
+
+    static func dismantleNSView(_ nsView: AVPlayerView, coordinator: ()) {
+        nsView.player?.pause()
+        nsView.player = nil
     }
 }
 
@@ -281,6 +307,12 @@ private struct WebMVideoPreview: NSViewRepresentable {
             context.coordinator.loadedURL = url
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
+    }
+
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.stopLoading()
+        nsView.loadHTMLString("", baseURL: nil)
+        coordinator.loadedURL = nil
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -600,7 +632,6 @@ struct WorkshopDownloadView: View {
     @State private var password: String = ""
     @State private var steamGuardCode: String = ""
     @State private var isProcessing: Bool = false
-    @State private var rememberMe: Bool = true
     @State private var foundPKGFiles: [URL] = []
     @State private var showingPKGPicker: Bool = false
     @State private var showingSteamCMDPicker: Bool = false
@@ -679,7 +710,7 @@ struct WorkshopDownloadView: View {
                         .font(.headline)
 
                     Text(
-                        "首次使用 Steam Guard 成功登录后，本机会被记住，之后登录通常无需再输入验证码。"
+                        "首次使用 Steam Guard 成功登录后，SteamCMD 会在本地缓存登录会话，下次打开无需重新输入密码。"
                     )
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -723,9 +754,6 @@ struct WorkshopDownloadView: View {
                         HStack {
                             Button("取消") { dismiss() }
                             Spacer()
-                            Toggle("记住我", isOn: $rememberMe)
-                                .toggleStyle(.checkbox)
-                                .help("登录成功后将凭据安全保存在钥匙串中")
                             Button("登录") { submitLogin() }
                                 .buttonStyle(.borderedProminent)
                                 .disabled(username.isEmpty || password.isEmpty)
@@ -755,7 +783,7 @@ struct WorkshopDownloadView: View {
                         .padding(.vertical, 20)
                     }
                 }
-                .onAppear { prefillCredentials() }
+                .onAppear { prefillUsername() }
                 .padding()
                 .frame(width: 450)
             } else if showingPKGPicker {
@@ -802,9 +830,20 @@ struct WorkshopDownloadView: View {
             } else {
                 // Workshop URL input
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("已登录：\(steamManager.username)")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+                    HStack {
+                        Text("已登录：\(steamManager.username)")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("切换账号") {
+                            loginError = nil
+                            password = ""
+                            steamGuardCode = ""
+                            steamManager.logout()
+                            prefillUsername()
+                        }
+                        .disabled(isProcessing)
+                    }
 
                     Text("输入创意工坊链接")
                         .font(.headline)
@@ -857,6 +896,16 @@ struct WorkshopDownloadView: View {
                                         // Show picker if multiple PKG files
                                         showingPKGPicker = true
                                     }
+                                } catch let error as SteamCMDError {
+                                    if case .sessionExpired(let message) = error {
+                                        loginError = message
+                                        password = ""
+                                        steamGuardCode = ""
+                                        prefillUsername()
+                                    } else {
+                                        onError(error)
+                                        dismiss()
+                                    }
                                 } catch {
                                     onError(error)
                                     dismiss()
@@ -875,6 +924,9 @@ struct WorkshopDownloadView: View {
             Spacer()
         }
         .frame(minWidth: 500, minHeight: 400)
+        .onAppear {
+            steamManager.checkLoginStatus()
+        }
         .fileImporter(
             isPresented: $showingSteamCMDPicker, allowedContentTypes: [.item],
             allowsMultipleSelection: false
@@ -902,11 +954,9 @@ extension WorkshopDownloadView {
             do {
                 try await steamManager.login(
                     username: username, password: password, steamGuardCode: code)
-                if rememberMe {
-                    try? Keychain.saveString(
-                        service: "WallpaperExtractor", account: "steam.username", value: username)
-                    try? Keychain.saveString(
-                        service: "WallpaperExtractor", account: "steam.password", value: password)
+                await MainActor.run {
+                    password = ""
+                    steamGuardCode = ""
                 }
             } catch {
                 await MainActor.run { loginError = error.localizedDescription }
@@ -915,16 +965,9 @@ extension WorkshopDownloadView {
         }
     }
 
-    fileprivate func prefillCredentials() {
-        if let savedUser = Keychain.loadString(
-            service: "WallpaperExtractor", account: "steam.username")
-        {
-            username = savedUser
-        }
-        if let savedPass = Keychain.loadString(
-            service: "WallpaperExtractor", account: "steam.password")
-        {
-            password = savedPass
+    fileprivate func prefillUsername() {
+        if username.isEmpty, !steamManager.username.isEmpty {
+            username = steamManager.username
         }
     }
 }
